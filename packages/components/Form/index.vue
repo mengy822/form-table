@@ -32,7 +32,7 @@
               :data="searchValue"
             >
               <el-form-item
-                :ref="(el: any) => dynamicCreateRef(el, item.prop)"
+                :ref="(el: FormItemRef | null) => dynamicCreateRef(el, item.prop)"
                 :label="item.label"
                 :prop="item.prop"
                 :class="`my-form-item my-form-item-${item.prop} my-form-item-${rowIndex} my-form-item-${rowIndex}-${index}`"
@@ -49,7 +49,7 @@
                   (item.showFun && item.showFun(dynamicComputedMap))
                 "
               >
-                <template #label v-if="slots[`label_${item.prop}`] || item.labelFunDom">
+                <template #label v-if="hasSlot[`label_${item.prop}`] || item.labelFunDom">
                   <component
                     v-if="item.funDom"
                     :is="getFunDomComponent(item, dynamicComputedMap, 'labelFunDom')"
@@ -61,7 +61,7 @@
                     :data="dynamicComputedMap"
                   ></slot>
                 </template>
-                <template #error v-if="slots[`error_${item.prop}`] || item.errorFunDom">
+                <template #error v-if="hasSlot[`error_${item.prop}`] || item.errorFunDom">
                   <component
                     v-if="item.funDom"
                     :is="getFunDomComponent(item, dynamicComputedMap, 'errorFunDom')"
@@ -208,7 +208,8 @@
   </div>
 </template>
 
-<script setup lang="ts" name="MyForm">
+<script setup lang="ts" name="MyForm" generic="T extends readonly { prop: string }[] = readonly { prop: string }[]">
+
 import { getName } from '../js/utils'
 import { Search, RefreshLeft } from '@element-plus/icons-vue'
 import {
@@ -222,8 +223,11 @@ import {
   onActivated,
   onDeactivated,
   onBeforeUnmount,
-  useAttrs,
+  useAttrs,useSlots,
+  VNode,
+  Ref
 } from 'vue'
+
 // import { RefreshLeft, ArrowUp, ArrowDown, Search } from '@element-plus/icons-vue'
 import type { button, queryInnerType, refresh, search, searchRefresh } from '../js/types'
 import Input from '../components/input/index.vue'
@@ -246,6 +250,17 @@ import { createRules } from '../utils/rules'
 import { getDomComputed, getComputedStyle } from '../js/utils'
 import { useFunDom } from '../utils/funDom'
 import { addWindowResize, removeWindowResize } from '../utils/echarts'
+import { TableRowDataOf } from '../utils'
+import { MyFormExposed } from './types'
+
+/** 表单项 ref（模板 :ref 回调拿到的组件实例） */
+type FormItemRef = {
+  prop?: string;
+  fields?: Array<{ prop: string }>;
+  validate: () => Promise<boolean> | boolean;
+  clearValidate: () => void;
+};
+
 //父传子参数
 // 定义 Props 类型接口
 interface SearchFormProps {
@@ -270,15 +285,7 @@ interface SearchFormProps {
   showSearchLabel?: boolean
 
   /** 搜索表单字段配置（必填） */
-  search: (
-    | inputInnerType
-    | switchInnerType
-    | checkboxInnerType
-    | radioInnerType
-    | selectInnerType
-    | dateInnerType
-    | fileInnerType
-  )[]
+  search: T
 
   /** 搜索按钮配置 */
   searchButton?: (button | refresh | search | searchRefresh)[]
@@ -320,46 +327,69 @@ const props = withDefaults(defineProps<SearchFormProps>(), {
   isRefreshSearch: true,
 })
 
+// ============ 行数据类型（由列配置 prop 推导） ============
+type FormRowData = TableRowDataOf<T> & queryInnerType;
 //父组件写的插槽
 const slots = defineSlots()
+/** 动态插槽名索引（模板中用字符串模板拼名字，需绕过 defineSlots 的强类型索引） */
+const hasSlot = (name: string): boolean => Boolean((slots as Record<string, unknown>)[name]);
+defineSlots<
+  {
+    /** 表单项自定义插槽 */
+    [K in `my-form-item-${T[number]['prop']}`]?: (props: { prop: string; data: FormRowData; config: T[number] }) => VNode;
+  } & {
+    /** label 插槽 */
+    [K in `label_${T[number]['prop']}`]?: (props: { prop: string; data: FormRowData }) => VNode;
+  } & {
+    /** 错误提示插槽 */
+    [K in `error_${T[number]['prop']}`]?: (props: { prop: string; data: FormRowData }) => VNode;
+  } & {
+    /** 默认内容插槽：名称对应 search 中的 prop */
+    [K in T[number]['prop']]?: (props: { prop: string; data: FormRowData; config: T[number] }) => VNode;
+  }& {
+    /** 透传子组件插槽（动态名称）+ 运行时字符串拼接名称兜底 */
+    [key: string]: ((props: any) => VNode) | undefined;
+  }
+>();
 //组件内部搜索条件
-const searchValue = ref<queryInnerType>({ pageNum: 1 })
-//搜索条件框ref对象 ps:数组
-const formRef = ref()
+const searchValue = ref<FormRowData>({ pageNum: 1 })
 //搜索条件框多行折叠
 const fold = ref<boolean>(!props.notNeedFlod) //true 显示第一行/false 显示所有
 //最终渲染到页面上的搜索框
 type searchTypes = typeof props.search
 const searchFinal = ref<searchTypes[]>([])
 //搜索条件的校验规则
-const rules = ref()
+const rules = ref<Record<string, unknown>>({});
 //每个搜索条件的ref对象 {key:$el}
-const dynamicRefMap = ref<{ [name: string]: any }>({})
+const dynamicRefMap = ref<Record<string, FormItemRef | null>>({});
 //组件ref对象
-const formPlusMain = ref(null)
+const formPlusMain = ref<HTMLElement | null>(null);
 //按钮组ref对象
-const buttons = ref(null)
+const buttons = ref<HTMLElement | null>(null);
+//表单项 ref 数组
+const formRef = ref<FormItemRef[]>([]);
 
 /**
  * 动态创建表单ref
  * @param el 表单项组件对象
  * @param prop 表单项prop
  */
-const dynamicCreateRef = (el: any, prop: string) => {
+const dynamicCreateRef = (el: FormItemRef | null, prop: string) => {
   nextTick(() => {
     dynamicRefMap.value[prop + 'Ref'] = el
   })
 }
 //动态创建搜索条件的计算属性
-const { dynamicComputedFun, dynamicComputedMap } = MyComputedData(props.searchValue, searchValue)
+const { dynamicComputedFun, dynamicComputedMap: _dynamicComputedMap } = MyComputedData(props.searchValue, searchValue);
+const dynamicComputedMap = _dynamicComputedMap as Ref<FormRowData>;
 
 // 所有 Emit 事件接口
 interface MyFormEmits {
-  (eventName: 'search', data: queryInnerType): void
+  (eventName: 'search', data: FormRowData): void
 
-  (eventName: 'refresh', data: queryInnerType): void
+  (eventName: 'refresh', data: FormRowData): void
 
-  (eventName: string, data: queryInnerType): void
+  (eventName: string, data: FormRowData): void
 }
 
 //组件抛出的搜索、重置事件
@@ -369,13 +399,9 @@ const searchFun = (fun: (typeof searchButtonFinal.value)[number]['fun']) => {
   nextTick(() => {
     if (fun === 'refresh') {
       initSearchValue()
-      // const errors: NodeListOf<Element> = document.querySelectorAll('.error')
-      // for (let i = 0; i < errors.length; i++) {
-      //   errors[i]?.classList?.remove('error')
-      // }
-      formRef.value.map((item: { clearValidate: () => void }) => {
-        item.clearValidate()
-      })
+      formRef.value.forEach((item) => {
+        item.clearValidate();
+      });
 
       if (props.isRefreshSearch) {
         //emits('search', searchValue.value)
@@ -383,12 +409,10 @@ const searchFun = (fun: (typeof searchButtonFinal.value)[number]['fun']) => {
       } else return
     }
     if (fun === 'search') {
-      let needCheck: any[] = formRef.value.map(
-        (item: { validate: any; fields: { prop: string }[] }) => {
-          const key = (item.fields || []).map((item) => item.prop).join(',')
-          return { key, val: item.validate?.() }
-        }
-      )
+      let needCheck = formRef.value.map((item) => {
+        const key = item.fields?.map((field) => field.prop).join(',') ?? '';
+        return { key, val: item.validate() };
+      });
       if (fold.value) {
         needCheck = needCheck.filter(
           (item) => item.key === searchFinal.value[0].map((item) => item.prop).join(',')
@@ -799,14 +823,17 @@ const { getFunDomComponent, clearFunDomCache } = useFunDom(attrs)
 onBeforeUnmount(() => {
   clearFunDomCache()
 })
-const updateData = (prop: string, data: any) => {
-  dynamicComputedMap.value[prop] = data
+const updateData = <K extends keyof FormRowData>(prop: K, data: FormRowData[K]): void => {
+  // console.log(prop, Object.keys(dynamicComputedMap.value), data);
+  nextTick(() => {
+    dynamicComputedMap.value[prop] = data;
+  });
 }
-const getData = (prop: string): void => {
-  return dynamicComputedMap.value[prop]
-}
+const getData = <K extends keyof FormRowData>(prop: K): FormRowData[K] => {
+  return dynamicComputedMap.value[prop];
+};
 //暴露的数据
-defineExpose({ fold, dynamicRefMap, formPlusMain, buttons, updateData, getData, searchFun })
+defineExpose<MyFormExposed<T>>({ fold, dynamicRefMap, formPlusMain, buttons, updateData, getData, searchFun })
 </script>
 
 <style scoped lang="scss">

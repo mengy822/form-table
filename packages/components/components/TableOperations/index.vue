@@ -71,7 +71,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { VNode, computed, h } from 'vue'
+import { type VNode, computed, h } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
 import {
   ElButton,
@@ -87,67 +87,10 @@ defineOptions({
   name: 'TableOperations',
 })
 // 定义插槽类型
-export interface SlotsObject {
-  operationBefore?: (props: any) => VNode
-  addSon?: (props: any) => VNode
-  operationAfterAddSon?: (props: any) => VNode
-  detail?: (props: any) => VNode
-  operationAfterDetail?: (props: any) => VNode
-  update?: (props: any) => VNode
-  operationAfterUpdate?: (props: any) => VNode
-  remove?: (props: any) => VNode
-  operationAfter?: (props: any) => VNode
-  [key: string]: any
-}
-// 动态内容类型：VNode 或内置按钮标识
-type SlotContentItem = VNode | 'detail' | 'update' | 'addSon' | 'remove'
-export type ButtonType = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info' | ''
-export interface TableOperationsProps {
-  scope: {
-    row: any
-    $index: number
-  }
-  slots?: SlotsObject
-  queryParams?: {
-    pageNum: number
-    pageSize: number
-  }
-  isNotSimpTransVar?: boolean
-  hasOperationText?: boolean
-  hasOperationLink?: boolean
-  hasOperationName?: boolean
-  operationLoading?: boolean
-  hasAddSon?: boolean | ((data: dataItemType) => boolean | string) | string
-  hasAddSonType?: string
-  hasAddSonIcon?: object | object
-  hasDetail?: boolean | ((data: dataItemType) => boolean | string) | string
-  hasDetailType?: string
-  hasDetailIcon?: object | object
-  hasUpdate?: boolean | ((data: dataItemType) => boolean | string) | string
-  hasUpdateType?: string
-  hasUpdateIcon?: object | object
-  hasRemove?: boolean | ((data: dataItemType) => boolean | string) | string
-  hasRemoveDisabled?: boolean | ((data: dataItemType) => boolean)
-  hasUpdateDisabled?: boolean | ((data: dataItemType) => boolean)
-  hasDetailDisabled?: boolean | ((data: dataItemType) => boolean)
-  hasAddSonDisabled?: boolean | ((data: dataItemType) => boolean)
-  hasRemoveType?: string
-  hasRemoveIcon?: object | object
-  moreButtonTrigger?: 'click' | 'hover'
-  align?: 'left' | 'center' | 'right'
-  getSlotContent?: SlotContentItem[]
-  getSlotCount?: number
-  simpTransVar?: number
-  moreButton: string
-  moreButtonType?: ButtonType
-  proxyProps?: {
-    onAddSon?: (row: any) => void
-    onDetail?: (row: any) => void
-    onUpdate?: (row: any) => void
-    onRemove?: (row: any) => void
-  }
-  getCustomLabel?: (scope: any, defaultLabel: string) => string
-}
+import type { SlotContentItem, TableOperationsProps } from '../../Table/types';
+
+type ProxyPropKey = 'onAddSon' | 'onDetail' | 'onUpdate' | 'onRemove';
+
 
 const props = withDefaults(defineProps<TableOperationsProps>(), {
   slots: () => ({}),

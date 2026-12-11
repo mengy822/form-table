@@ -1,7 +1,10 @@
 // composables/useFullscreen.js
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 
-export function useFullscreen(targetElement1: any, options: { onResize ?:any} = {}) {
+export function useFullscreen(
+  targetElement1: any,
+  options: { onResize?: any; onEnter?: any; onExit?: any; autoResize?: any } = {},
+) {
   const {
     onResize = null, // 全屏/退出时的回调函数（用于地图重绘）
     onEnter = null, // 进入全屏后的额外回调

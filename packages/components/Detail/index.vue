@@ -1,4 +1,5 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends readonly { prop: string }[] = readonly { prop: string }[]">
+
 import { markRaw, ref, nextTick, computed, h, Fragment, onBeforeUnmount, useSlots, useAttrs, type VNode, type Component, type Slot } from 'vue';
 import { ElDescriptions, ElDescriptionsItem, ElButton } from 'element-plus';
 import type { DescriptionsItemProps } from 'element-plus';
@@ -6,13 +7,14 @@ import { deepClone, getDomComputed, getComputedStyle } from '../js/utils';
 import MyDialog from '../Dialog/index.vue';
 import type { dataItemType, ObjectType } from '../js/types';
 import type { tableColumnItem } from '../Table/index.vue';
-import { formatDisplayContent } from '../utils';
+import { formatDisplayContent, TableRowDataOf } from '../utils';
+import { DetailInitCallback, MyDetailExposed } from './types';
 
 // ============ 类型定义 ============
 type MyDialogInstance = InstanceType<typeof MyDialog>;
 
 type DataRecord = Record<string, unknown>;
-type ColumnItem = tableColumnItem & {
+type ColumnItem = Omit<tableColumnItem, 'unit' | 'align' | 'fun' | 'funDom' | 'classFun' | 'showFun' | 'width' | 'decimalPlaces'> & {
   useRander?: boolean;
   /** 嵌套子列 */
   list?: ColumnItem[];
@@ -33,7 +35,7 @@ type ColumnItem = tableColumnItem & {
   /** 自定义格式化函数 */
   fun?: (row: DataRecord, prop: string, other?: DataRecord) => string;
   /** 自定义渲染组件 */
-  funDom?: (row: dataItemType, prop: string, other: DataRecord) => VNode;
+  funDom?: (row: DataRecord, prop: string, other: DataRecord) => VNode;
   /** 动态class函数 */
   classFun?: (row: DataRecord, prop: string, other?: DataRecord) => string;
   /** 是否显示 */
@@ -48,6 +50,7 @@ type ColumnItem = tableColumnItem & {
   labelWidth?: string;
 };
 type ProcessedColumnItem = ColumnItem & { colIndex: number };
+/** 详情行数据（由列配置 prop 推导） */
 
 // 分隔符类型
 const SEPARATORS = [',', '~', '-', '/'] as const;
@@ -60,18 +63,10 @@ interface NestedDescriptionsConfig {
   direction?: 'vertical' | 'horizontal';
   size?: '' | 'large' | 'default' | 'small';
 }
+/** 详情行数据（由列配置 prop 推导） */
+type DetailRowData = TableRowDataOf<T>;
 
-// ============ 导出 expose 类型 ============
-export interface MyDetailExposed {
-  /** 初始化详情数据 */
-  init: (data: DataRecord | Promise<unknown>, openCb?: (data: DataRecord) => void) => Promise<void>;
-  /** 关闭详情弹窗 */
-  close: () => void;
-  /** 更新指定字段的数据 */
-  updateData: <T = unknown>(prop: string, data: T) => void;
-  /** 获取指定字段的数据 */
-  getData: <T = unknown>(prop: string) => T | undefined;
-}
+
 
 // ============ Props 定义 ============
 const props = withDefaults(
@@ -111,17 +106,35 @@ const props = withDefaults(
 );
 
 // ============ Emits 定义 ============
-const emit = defineEmits<{
-  close: [data?: DataRecord];
-}>();
+const emit = defineEmits<{ close: [data?: DetailRowData]; }>();
+
+
 
 // ============ 获取 slots 和 attrs ============
 const slots = useSlots();
 const attrs = useAttrs();
 
+defineSlots<
+  {
+    /** 左侧区域 */
+    left?: (props: { data: DetailRowData }) => VNode;
+    /** 右侧区域 */
+    right?: (props: { data: DetailRowData }) => VNode;
+    /** 底部区域 */
+    footer?: (props: { data: DetailRowData }) => VNode;
+  } & {
+    /** 动态列插槽：名称对应 column 中的 prop */
+    [K in T[number]['prop']]?: (props: { prop: K; nowData: unknown; row: DetailRowData }) => VNode;
+  } & {
+    /** label 插槽：名称为 label_${prop} */
+    [K in `label_${T[number]['prop']}`]?: (props: { prop: string; nowData: unknown; row: DetailRowData }) => VNode;
+  }
+>();
+
 // ============ 响应式数据 ============
 const myDialog = ref<MyDialogInstance | null>(null);
-const dataFinal = ref<DataRecord>({});
+const dataFinal = ref<DetailRowData>({} as DetailRowData);
+
 const maxWidth = ref<string>('400px');
 const componentCache = ref<Map<string, Component>>(new Map());
 
@@ -165,6 +178,7 @@ const desBorder = computed((): boolean => {
 
 // ============ 核心方法 ============
 /** 创建缓存自定义渲染组件 */
+type FunDomRender = (row: DataRecord, prop: string, other?: DataRecord) => VNode;
 const createMarkRaw = (
   myRender: NonNullable<tableColumnItem['funDom']>,
   data: dataItemType,
@@ -465,7 +479,7 @@ const renderDescriptions = (
         }
 
         if (item.funDom) {
-          const Component = createMarkRaw(item.funDom, dataFinal.value as dataItemType, item.prop);
+          const Component = createMarkRaw(item.funDom, dataFinal.value as DataRecord, item.prop);
           return h(Component);
         }
         const innerother: DataRecord & {
@@ -530,7 +544,7 @@ const renderDescriptions = (
 };
 
 // ============ 暴露的方法 ============
-const init = async (data: DataRecord | Promise<unknown> = {}, openCb: (data: DataRecord) => void = () => {}): Promise<void> => {
+const init = async (data: DetailRowData | Promise<unknown> = {}, openCb: DetailInitCallback = () => {}): Promise<void> => {
   let finaldata: DataRecord = {};
   if (data instanceof Promise) {
     let res: unknown;
@@ -573,12 +587,12 @@ const handleClose = (cb: () => void): void => {
   cb();
 };
 
-const updateData = <T = unknown,>(prop: string, data: T): void => {
+const updateData = <K extends keyof DetailRowData>(prop: K, data: DetailRowData[K]): void => {
   dataFinal.value[prop] = data;
 };
 
-const getData = <T = unknown,>(prop: string): T | undefined => {
-  return dataFinal.value[prop] as T | undefined;
+const getData = <K extends keyof DetailRowData>(prop: K): DetailRowData[K] | undefined => {
+  return dataFinal.value[prop];
 };
 
 // ============ 生命周期 ============
@@ -587,7 +601,7 @@ onBeforeUnmount(() => {
 });
 
 // ============ 使用 defineExpose ============
-defineExpose<MyDetailExposed>({
+defineExpose<MyDetailExposed<T>>({
   init,
   close,
   updateData,

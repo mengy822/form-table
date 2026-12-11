@@ -1,3 +1,68 @@
+/**
+ * 高德 JS API 命名空间类型
+ * 官方未提供完整类型包，这里对组件实际使用到的类做宽松声明，其余通过索引签名访问
+ */
+export interface AMapNamespace {
+  Map: any
+  TileLayer: any
+  Polygon: any
+  Polyline: any
+  Circle: any
+  Rectangle: any
+  Bounds: any
+  LngLat: any
+  Pixel: any
+  Size: any
+  Marker: any
+  InfoWindow: any
+  MouseTool: any
+  MassMarks: any
+  Geocoder: any
+  DistrictSearch: any
+  MarkerCluster: any
+  [key: string]: any
+}
+
+
+/** MapLoader 配置项 */
+export interface AMapLoaderOptions {
+  /** 高德开放平台 key */
+  key?: string;
+  /** JS API 版本 */
+  version?: string;
+  /** 需要加载的插件列表 */
+  plugins?: string[];
+}
+
+/** 逆地理编码响应（仅声明使用到的字段） */
+interface RegeoResponse {
+  info?: string;
+  regeocode?: {
+    formatted_address?: string;
+    [key: string]: any;
+  };
+}
+
+/** 行政区查询响应（仅声明使用到的字段） */
+interface DistrictResponse {
+  info?: string;
+  districts?: any[];
+}
+
+declare global {
+  interface Window {
+    /** 高德 JS API 全局对象 */
+    AMap?: AMapNamespace;
+    /** 高德安全密钥配置 */
+    _AMapSecurityConfig?: {
+      securityJsCode: string;
+    };
+    /** 高德 JS API 加载完成回调 */
+    initAMap?: () => void;
+  }
+}
+
+
 export default function MapLoader({
   key = '',
   version = '2.0',

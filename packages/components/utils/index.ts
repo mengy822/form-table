@@ -3,6 +3,64 @@ import { selectOptionsGroupType, selectOptionsType } from '../components/select/
 import { dataItemType, ObjectType } from '../js/types'
 import { tableColumnItem } from '../Table/types'
 
+/** 根据列配置推导出的行数据类型：key 为列 prop，索引签名兜底动态字段 */
+export type TableRowDataOf<T extends readonly { prop: string }[]> = {
+  [K in T[number]['prop']]?: any
+} & {
+  [key: string]: any
+}
+
+/** 表格操作回调：控制 loading 与提示，可传 boolean / string / Promise */
+export type MyTableRemoveCallback = (flag: boolean | string | Promise<any>) => void;
+
+/** 新增事件处理器（add 事件实际传 (undefined, callback)） */
+export type MyTableAddHandler<T extends object = Record<string, any>> = (row: Partial<T> | undefined, cb: MyTableRemoveCallback) => void;
+
+/** 行内修改事件处理器 */
+export type MyTableUpdateHandler<T extends object = Record<string, any>> = (row: Partial<T>, cb: MyTableRemoveCallback) => void;
+
+/** 删除事件处理器 */
+export type MyTableRemoveHandler<T extends object = Record<string, any>> = (row: T, cb: MyTableRemoveCallback) => void;
+
+/** 自定义事件处理器（对应 custom-event） */
+export type MyTableCustomEventHandler<T extends readonly { prop: string }[] = readonly { prop: string }[]> = (
+  row: { eventName: string; data: TableRowDataOf<T> },
+  cb: MyTableRemoveCallback
+) => void;
+
+/**
+ * 操作列插槽的作用域参数（与 getSlotContent 的 scope_data 对齐）
+ * T 为列配置数组类型，data 由列 prop 推导
+ */
+export interface TableOperationSlotProps<T extends readonly { prop: string }[] = readonly { prop: string }[]> {
+  /** 当前行数据 */
+  data: TableRowDataOf<T>;
+  /** 当前行序号（含分页偏移） */
+  index: number;
+  text?: boolean;
+  link?: boolean;
+  loading?: boolean;
+}
+
+/**
+ * 动态列（列名插槽）的作用域参数
+ * 对应 MyTableColumn 中 column.slot 分支传给 generateColumnSlot 的对象
+ * T 为列配置数组类型，row 由列 prop 推导
+ */
+export interface TableColumnSlotProps<T extends readonly { prop: string }[] = readonly { prop: string }[]> {
+  /** 当前行数据 */
+  row: TableRowDataOf<T>;
+  /** 当前列 prop */
+  prop: string;
+  /** 当前行序号（不含分页偏移） */
+  index: number;
+  /** 列配置中的 fun 函数 */
+  fun?: (...args: any[]) => any;
+  /** 当前单元格的值 row[prop] */
+  nowData: any;
+  loading?: boolean;
+}
+
 interface Item {
   desColumn?: string | number | null
   [key: string]: any

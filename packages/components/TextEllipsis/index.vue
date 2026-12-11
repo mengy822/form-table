@@ -3,13 +3,15 @@
 
   能力：
   1. 支持三种省略方向：start（前置）/ middle（中间）/ end（后置）
-  2. 用 Canvas 精确测量文本宽度 + 二分查找，命中"刚好不溢出"的最长片段
-  3. 按 Unicode 码点切分，不会把 emoji 劈成半个
-  4. ResizeObserver 监听容器尺寸，宽度变化自动重算；字体加载完成后自动重算
-  5. 鼠标移入显示完整内容（Teleport 到 body 的自定义浮层，自动避让视口边界）
+  2. 支持内容对齐：left / center / right（内容未填满容器时生效）
+  3. 用 Canvas 精确测量文本宽度 + 二分查找，命中"刚好不溢出"的最长片段
+  4. 按 Unicode 码点切分，不会把 emoji 劈成半个
+  5. ResizeObserver 监听容器尺寸，宽度变化自动重算；字体加载完成后自动重算
+  6. 鼠标移入显示完整内容（Teleport 到 body 的自定义浮层，自动避让视口边界）
 
   基本用法：
     <TextEllipsis text="一段很长的文字……" mode="middle" style="width: 200px" />
+    <TextEllipsis text="短文本" align="center" style="width: 200px" />
 
   也支持默认插槽 / h 函数：
     <TextEllipsis mode="middle">一段很长的文字</TextEllipsis>
@@ -228,6 +230,8 @@ export function truncateText(options: TruncateOptions): TruncateResult {
 </script>
 
 <script setup lang="ts">
+type EllipsisAlign = 'left' | 'center' | 'right';
+
 const slots = useSlots()
 
 /** 内部渲染器：把 VNode 数组渲染成片段，纯文本包成文本节点，并补 key */
@@ -258,7 +262,9 @@ const props = withDefaults(
     /** 内容，支持字符串 / VNode / 返回 VNode 的函数（h 函数） */
     content?: EllipsisContent
     /** 省略位置：start 前置省略 / middle 中间省略 / end 后置省略 */
-    mode?: EllipsisMode
+    mode?: EllipsisMode;
+    /** 内容对齐方式（内容未填满容器时生效）：left / center / right */
+    align?: EllipsisAlign;
     /** 省略符 */
     ellipsis?: string
     /** 中间省略时首部占比，0.1 ~ 0.9 */
@@ -283,6 +289,7 @@ const props = withDefaults(
   }>(),
   {
     mode: 'end',
+    align: 'left',
     ellipsis: '…',
     balance: 0.5,
     tooltip: true,
@@ -440,18 +447,21 @@ function compute() {
 
   const measure = createMeasurer(el)
 
-  // fluid 模式：把最大宽度限制为完整文本宽度。
+  // fluid 模式 + 左对齐：把最大宽度限制为完整文本宽度。
   // flex:1 会无条件吃满剩余空间，文字短时右侧留下大片空白；限制 max-width 后，
   // 组件最多和文字一样宽，右侧内容紧跟其后；文字长时仍由 flex 分配剩余空间并省略。
-  if (props.fluid) {
-    const cs = getComputedStyle(el)
+  // 居中/右对齐时必须占满分配到的空间，否则 text-align 没有可对齐的余量，这里清除该限制。
+  if (props.fluid && props.align === 'left') {
+    const cs = getComputedStyle(el);
     const extraX =
       (Number.parseFloat(cs.paddingLeft) || 0) +
       (Number.parseFloat(cs.paddingRight) || 0) +
       (Number.parseFloat(cs.borderLeftWidth) || 0) +
-      (Number.parseFloat(cs.borderRightWidth) || 0)
-    const maxW = `${Math.ceil(measure(full) + extraX)}px`
-    if (el.style.maxWidth !== maxW) el.style.maxWidth = maxW
+      (Number.parseFloat(cs.borderRightWidth) || 0);
+    const maxW = `${Math.ceil(measure(full) + extraX)}px`;
+    if (el.style.maxWidth !== maxW) el.style.maxWidth = maxW;
+  } else if (props.fluid && el.style.maxWidth) {
+    el.style.maxWidth = '';
   }
 
   // 完整文本放得下（含 1px 容差）就原样显示
@@ -759,7 +769,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [fullText.value, props.mode, props.ellipsis, props.balance] as const,
+  () => [fullText.value, props.mode, props.align, props.ellipsis, props.balance] as const,
   () => {
     // 先回填完整文本，避免旧内容停留一帧
     displayText.value = fullText.value
@@ -794,7 +804,11 @@ defineExpose({ refresh: scheduleCompute })
   <span
     ref="rootRef"
     class="te-root"
-    :class="{ 'te-root--inline': inline, 'te-root--fluid': fluid }"
+    :class="{
+      'te-root--inline': inline,
+      'te-root--fluid': fluid,
+      [`te-root--align-${align}`]: align !== 'left'
+    }"
     @mouseenter="onMouseEnter"
     @mouseleave="onMouseLeave"
     @focusin="onMouseEnter"
@@ -841,6 +855,14 @@ defineExpose({ refresh: scheduleCompute })
 .te-root--fluid {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.te-root--align-center {
+  text-align: center;
+}
+
+.te-root--align-right {
+  text-align: right;
 }
 
 .te-root__text {

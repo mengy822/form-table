@@ -52,7 +52,7 @@
               />
               <slot v-else :name="`item_${item.prop}`" :prop="item.prop" :data="dynamicComputedMap" :config="item">
                 <el-form-item
-                  :ref="(el: any) => dynamicCreateRef(el, item.prop)"
+                  :ref="(el: FormItemRef | null) => dynamicCreateRef(el, item.prop)"
                   :label="item.label"
                   :prop="item.ruleKey || item.prop"
                   :class="item.class"
@@ -251,7 +251,8 @@
       <!-- </el-dialog> -->
     </MyDialog>
 </template>
-<script lang="ts" setup name="MyEdit">
+<script lang="ts" setup name="MyEdit" generic="T extends readonly { prop: string; span?: number; ruleKey?: string; itemFunDom?: unknown; [key: string]: any }[] = readonly { prop: string; span?: number; ruleKey?: string; itemFunDom?: unknown; [key: string]: any }[]">
+
 import { getName } from '../js/utils'
 import {
   Component,
@@ -289,20 +290,60 @@ import type {
 import MyComputedData from '../utils/hooks/MyComputedData'
 import { createRules } from '../utils/rules'
 import { scrollTo } from '../utils/scroll-to'
-import { MyDialogInstance } from '../../index'
+import { TableRowDataOf } from '../../index'
 import { useFunDom } from '../utils/funDom'
+import { MyEditExposed } from './types'
+type MyDialogInstance=InstanceType<typeof MyDialog>
+  // ============ 行数据类型（由列配置 prop 推导） ============
+type EditRowData = TableRowDataOf<T>;
+
+// ============ 导出 expose 类型 ============
 
 const myDialog = useTemplateRef<MyDialogInstance>('myDialog')
 const top = ref('15vh')
 const slots = useSlots()
+defineSlots<
+  {
+    /** 左侧区域 */
+    left?: (props: { data: EditRowData }) => VNode;
+    /** 右侧区域 */
+    right?: (props: { data: EditRowData }) => VNode;
+    /** 底部区域 */
+    footer?: (props: { loading: boolean; data: EditRowData; orginaData: EditRowData }) => VNode;
+    /** 提交按钮区域 */
+    submitFooter?: (props: { loading: boolean; data: EditRowData; orginaData: EditRowData }) => VNode;
+    /** 错误数据区域 */
+    errorData?: (props: { data: EditRowData }) => VNode;
+  } & {
+    /** 表单项插槽：item.prop 或 item.slotName */
+    [K in T[number]['prop']]?: (props: { prop: string; data: EditRowData; config: T[number] }) => VNode;
+  } & {
+    /** label 插槽 */
+    [K in `label_${T[number]['prop']}`]?: (props: { prop: string; data: EditRowData }) => VNode;
+  } & {
+    /** 错误提示插槽 */
+    [K in `error_${T[number]['prop']}`]?: (props: { prop: string; data: EditRowData }) => VNode;
+  } & {
+    /** item 前缀插槽 */
+    [K in `item_${T[number]['prop']}`]?: (props: { prop: string; data: EditRowData; config: T[number] }) => VNode;
+  } & {
+    /** 透传子组件插槽 + 运行时动态名称兜底 */
+    [key: string]: ((props: any) => VNode) | undefined;
+  } & {
+    /** 运行时字符串拼接名称兜底（prop 被拓宽为 string 的场景） */
+    [K in `my-form-item-${string}` | `label_${string}` | `error_${string}`]?: (props: { prop: string; data: FormRowData; config?: T[number] }) => VNode;
+  }
+>();
 const display = computed(() => {
   return slots['left'] || slots['right'] ? 'grid' : 'block'
 })
 const gridTemplateColumns = computed(() => {
   return `${slots['left'] ? 'auto ' : ''}1fr${slots['right'] ? ' auto' : ''}`
 })
+
 // 定义 Props 类型接口
-interface FormDialogProps {
+interface FormDialogProps<TColumns extends readonly { prop: string; [key: string]: any }[] = readonly { prop: string; [key: string]: any }[]> {
+
 
   /** 不需要触发变更检查的组件类型 */
   notNeedChangeCheck?: string[]
@@ -461,7 +502,7 @@ const props = withDefaults(defineProps<FormDialogProps>(), {
   autoUpdate: undefined,
 })
 
-const dataFinal = ref<{ [key: string]: any }>({})
+const dataFinal = ref<EditRowData>({})
 const rules = ref<FormRules>({})
 
 const editFormDisplay = ref()
@@ -524,17 +565,17 @@ watch(
   { immediate: true }
 );
 
-const dynamicRefMap = ref<{ [name: string]: any }>({})
+/** 表单项 ref（模板 :ref 回调拿到的组件实例） */
+type FormItemRef = { validate?: (cb: (valid: boolean, fields: unknown) => void) => void; clearValidate?: (prop?: string) => void };
+const dynamicRefMap = ref<Record<string, FormItemRef | null>>({});
+
 //动态创建表单ref
-const dynamicCreateRef = (el: any, prop: string) => {
-  dynamicRefMap.value[prop + 'Ref'] = el
-}
-let dynamicComputedFun: (
-    prop: string,
-    type: 'variable' | 'string' | 'array' | 'file' | '',
-    aliases: string
-  ) => void,
-  dynamicComputedMap: Ref<{ [name: string]: any }>
+const dynamicCreateRef = (el: FormItemRef | null, prop: string) => {
+  dynamicRefMap.value[prop + 'Ref'] = el;
+};
+let dynamicComputedFun: (prop: string, type: 'variable' | 'string' | 'array'|'file' | '', aliases: string) => void,
+  dynamicComputedMap: Ref<EditRowData>;
+
 
 const dialogVisible = ref<boolean>(false)
 //窗口关闭前事件
@@ -564,19 +605,14 @@ const attr = computed(() => {
 const isAdd = ref(true)
 const loading = ref(false)
 const init = async (
-  data:
-    | {
-        [key: string]: any
-      }
-    | Promise<any> = {},
+  data: EditRowData | Promise<EditRowData> = {} as EditRowData,
   add: boolean | undefined = undefined,
-  openCb: (dynamicComputedMap: any, initData: any) => void = () => {}
+  openCb: EditInitCallback = () => {}
 ) => {
   // console.time('初始化标题')
-  let finaldata = {}
-
+  let finaldata: EditRowData = {} as EditRowData;
   if (data instanceof Promise) {
-    let res
+    let res: EditRowData;
     try {
       res = await data
     } catch (e) {
@@ -602,12 +638,13 @@ const init = async (
   columnFinal.value.forEach((item1) => {
     item1.forEach((item) => {
       if (item.isDefault && typeof dataFinal.value[item.prop] === 'undefined') {
-        let data = ''
+        let data :string|unknown= ''
         if (item.type === 'radio') {
-          data = ((item as radioInnerType).options as Array<any>)[0].value
+           data = ((item as radioInnerType).options as Array<{ value: unknown }>)[0]?.value;
+
         }
         if (item.type === 'select' && !(item as selectInnerType).multiple) {
-          data = ((item as selectInnerType).options as Array<any>)[0].value
+          data = ((item as selectInnerType).options as Array<{ value: unknown }>)[0]?.value;
         }
         if (item.type === 'switch') {
           data = (item as switchInnerType).activeValue as string
@@ -616,10 +653,10 @@ const init = async (
       }
     })
   })
-  const { dynamicComputedFun: dynamicComputedFun1, dynamicComputedMap: dynamicComputedMap1 } =
-    MyComputedData(dataFinal.value, dataFinal)
-  dynamicComputedFun = dynamicComputedFun1
-  dynamicComputedMap = dynamicComputedMap1
+const { dynamicComputedFun: dynamicComputedFun1, dynamicComputedMap: dynamicComputedMap1 } = MyComputedData(dataFinal.value, dataFinal);
+  dynamicComputedFun = dynamicComputedFun1;
+  dynamicComputedMap = dynamicComputedMap1 as Ref<EditRowData>;
+
 
   for (const dataKey in finaldata) {
     dynamicComputedFun(dataKey, '', '')
@@ -706,9 +743,12 @@ const init = async (
   })
   // console.timeEnd('打开窗口')
 }
-const formRef = ref<ElFormInstance>()
+const formRef = useTemplateRef<ElFormInstance>('formRef')
 // submit 事件的回调函数类型
-type SubmitCallback = (flag: boolean | Promise<any>) => void
+type SubmitCallback = (
+  flag?: boolean | Promise<unknown>,
+  cb?: (flag: boolean, data: unknown) => void
+) => void;
 
 // 所有 Emit 事件的完整类型接口
 interface MyEditEmits {
@@ -723,35 +763,32 @@ const cancelFun = () => {
   formRef.value.clearValidate([])
   myDialog.value?.handleClose()
 }
-const updateData = (prop: string, data: any) => {
-  dynamicComputedMap.value[prop] = data
+const updateData = <K extends keyof EditRowData>(prop: K, data: EditRowData[K]) => {
+  dynamicComputedMap.value[prop] = data;
   //formRef.value.validateField(prop)
-  formRef.value?.clearValidate(prop)
-}
-const getData = (prop: string) => {
-  return dynamicComputedMap.value[prop]
-}
+  formRef.value?.clearValidate(prop as string);
+};
+const getData = <K extends keyof EditRowData>(prop: K): EditRowData[K] => {
+  return dynamicComputedMap.value[prop];
+};
 
 const submitFun = async () => {
-  formRef.value?.validate((valid: boolean, fields: any) => {
+  formRef.value?.validate((valid: boolean, fields: unknown) => {
+
     if (valid) {
       loading.value = true
       emits(
         'submit',
-        { ...dataFinal.value },
-        async (
-          flag: boolean | Promise<any> = true,
-          cb: (flag: boolean, data: any[]) => void = () => {}
-        ) => {
+        { ...dataFinal.value } as EditRowData,
+        async (flag: boolean | Promise<unknown> = true, cb: (flag: boolean, data: unknown) => void = () => {}) => {
           if (flag instanceof Promise) {
             try {
-              const res = await (flag as Promise<any>)
-              flag = res[props.code] == props.status
-              // console.log(props.status);
-              cb && cb(true, res)
+              const res = (await flag) as Record<string, unknown>;
+              flag = res[props.code] == props.status;
+              cb?.(true, res);
             } catch (e) {
-              flag = false
-              cb && cb(false, e as any)
+              flag = false;
+              cb?.(false, e);
             }
           }
           if (flag) {
@@ -762,18 +799,18 @@ const submitFun = async () => {
               type: 'success',
               showClose: props.duration! > 0,
               onClose: () => {
-                loading.value = false
-                cancelFun()
+                loading.value = false;
+                cancelFun();
                 if (typeof props.autoUpdate != 'undefined') {
-                  props.autoUpdate()
+                  props.autoUpdate();
                 }
-              },
-            })
+              }
+            });
           } else {
-            loading.value = false
+            loading.value = false;
           }
         }
-      )
+      );
     }
   })
 }
@@ -784,7 +821,7 @@ onBeforeUnmount(() => {
   clearFunDomCache()
 })
 
-defineExpose({
+defineExpose<MyEditExposed<T>>({
   init,
   close: cancelFun,
   updateData,
